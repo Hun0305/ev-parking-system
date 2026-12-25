@@ -60,6 +60,15 @@ public:
 
     static std::vector<std::uint8_t> encode(const LoRaFrame& frame);
     std::vector<LoRaFrame> consume(std::span<const std::uint8_t> bytes);
+    /**
+     * @brief 수신이 끊겼을 때 완성되지 못한 frame을 버리고 재동기화한다.
+     *
+     * 길이 필드가 깨지면 consume()은 오지 않을 byte를 기다리며 뒤따라온 정상
+     * frame까지 붙잡아 둔다. byte 사이가 한 frame 안에서 생길 수 없을 만큼
+     * 벌어졌을 때 호출하면, 막고 있던 frame만 버리고 뒤의 정상 frame을 돌려준다.
+     * 호출 뒤 내부 버퍼는 비어 있다.
+     */
+    std::vector<LoRaFrame> flushIncomplete();
     bool send(const LoRaFrame& frame, std::string* error = nullptr);
     // 고정점 모드 목적지 노드로 하행 frame을 보낸다. AlertCommand처럼 목적지가
     // 있는 하행에 쓴다.
@@ -72,6 +81,9 @@ public:
     static std::uint16_t crc16Ccitt(std::span<const std::uint8_t> bytes);
 
 private:
+    // buffer_에서 완성된 frame을 모두 꺼낸다. 더 필요한 byte가 있으면 멈춘다.
+    void decodeBuffered(std::vector<LoRaFrame>& frames);
+
     UartDriver& uart_;
     std::vector<std::uint8_t> buffer_;
     std::uint64_t rejected_frames_{};

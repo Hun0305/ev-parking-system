@@ -27,6 +27,11 @@ std::string lower(std::string value) {
 constexpr LoRaDestination kStm1Destination{0x00, 0x01, 0x1E};
 constexpr LoRaDestination kStm2Destination{0x00, 0x02, 0x1E};
 
+// 모뎀은 무선 packet 하나를 UART로 끊김 없이 내보낸다. 115200 baud에서 1 byte가
+// 약 0.09ms이고 USB-serial 지연도 수십 ms 이하이므로, 이보다 오래 조용하면 받던
+// frame의 나머지는 오지 않는다고 본다.
+constexpr std::chrono::milliseconds kLoRaFrameGap{100};
+
 // AlertCommand payload는 "ALERT:<sensor_id>:..." 형태다. 두 번째 필드만 보고
 // 목적지 노드를 고른다. 여기 없는 센서(예: 도메인과 무관한 테스트용 명령)는
 // 목적지를 못 골라 nullopt를 돌려주고, 호출부는 예전처럼 주소 없이 보낸다.
@@ -132,6 +137,10 @@ bool SensorLinkManager::sendAlertCommand(const std::string& command,
 
 void SensorLinkManager::run() {
     std::array<std::uint8_t, 512> buffer{};
+    // 마지막 byte 뒤로 새 byte를 기다린 시간이다. readSome() 안에서 기다린 시간만
+    // 더한다. 시각 차이로 재면 handler가 오래 걸린 동안 kernel에 쌓인 byte까지
+    // 수신이 끊긴 것으로 잘못 보게 된다.
+    std::chrono::steady_clock::duration quiet{};
     while (running_.load()) {
         if (!uart_.connected()) {
             std::string error;
@@ -158,7 +167,13 @@ void SensorLinkManager::run() {
         }
 
         std::string error;
+        const auto wait_started = std::chrono::steady_clock::now();
         const int count = uart_.readSome(buffer, &error);
+        quiet += std::chrono::steady_clock::now() - wait_started;
+        const bool lora = config_.mode == SensorLinkMode::LoRaFrame;
+        // 새 byte를 붙이기 전에 비워야 깨진 frame이 뒤 frame을 삼키지 않는다.
+        if (lora && (count < 0 || quiet >= kLoRaFrameGap))
+            flushIncompleteLoRaFrame();
         if (count < 0) {
             util::logWarn("Sensor UART read failed: " + error);
             link_failed_ = true;
@@ -171,7 +186,8 @@ void SensorLinkManager::run() {
             continue;
         }
         if (count == 0) continue;
-        if (config_.mode == SensorLinkMode::LoRaFrame)
+        quiet = {};
+        if (lora)
             consumeLoRaFrames(buffer.data(), static_cast<std::size_t>(count));
         else
             consumeUartLines(buffer.data(), static_cast<std::size_t>(count));
@@ -215,12 +231,22 @@ void SensorLinkManager::consumeLoRaFrames(const std::uint8_t* data,
                                           const std::size_t size) {
     const std::uint64_t rejected_before = lora_.rejectedFrames();
     const auto frames = lora_.consume(std::span<const std::uint8_t>(data, size));
-    const std::uint64_t rejected_after = lora_.rejectedFrames();
-    if (rejected_after > rejected_before) {
+    dispatchLoRaFrames(frames, lora_.rejectedFrames() - rejected_before);
+}
+
+void SensorLinkManager::flushIncompleteLoRaFrame() {
+    const std::uint64_t rejected_before = lora_.rejectedFrames();
+    const auto frames = lora_.flushIncomplete();
+    dispatchLoRaFrames(frames, lora_.rejectedFrames() - rejected_before);
+}
+
+void SensorLinkManager::dispatchLoRaFrames(const std::vector<LoRaFrame>& frames,
+                                           const std::uint64_t rejected) {
+    if (rejected > 0) {
         report(event::SystemEventCode::LoRaFrameRejected,
                event::SystemEventSeverity::Warning,
-               "LoRa frame failed version, length, or CRC validation; count=" +
-                   std::to_string(rejected_after - rejected_before));
+               "LoRa frame was incomplete or failed version, length, or CRC "
+               "validation; count=" + std::to_string(rejected));
     }
     for (const auto& frame : frames) {
         if (frame.type != LoRaMessageType::SensorEvent) continue;

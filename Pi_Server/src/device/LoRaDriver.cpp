@@ -70,6 +70,24 @@ std::vector<LoRaFrame> LoRaDriver::consume(
     const std::span<const std::uint8_t> bytes) {
     buffer_.insert(buffer_.end(), bytes.begin(), bytes.end());
     std::vector<LoRaFrame> frames;
+    decodeBuffered(frames);
+    return frames;
+}
+
+std::vector<LoRaFrame> LoRaDriver::flushIncomplete() {
+    std::vector<LoRaFrame> frames;
+    decodeBuffered(frames);
+    // decodeBuffered()가 남긴 버퍼는 항상 미완성 frame의 SOF(0xAA)로 시작한다.
+    // 그 첫 byte를 버리면 안에 갇혀 있던 다음 frame부터 다시 찾는다.
+    while (!buffer_.empty()) {
+        ++rejected_frames_;
+        buffer_.erase(buffer_.begin());
+        decodeBuffered(frames);
+    }
+    return frames;
+}
+
+void LoRaDriver::decodeBuffered(std::vector<LoRaFrame>& frames) {
     constexpr std::array<std::uint8_t, 2> marker{kSof0, kSof1};
     while (true) {
         const auto sof = std::search(buffer_.begin(), buffer_.end(),
@@ -114,7 +132,6 @@ std::vector<LoRaFrame> LoRaDriver::consume(
         frames.push_back(std::move(frame));
         buffer_.erase(buffer_.begin(), buffer_.begin() + frame_size);
     }
-    return frames;
 }
 
 bool LoRaDriver::send(const LoRaFrame& frame, std::string* error) {

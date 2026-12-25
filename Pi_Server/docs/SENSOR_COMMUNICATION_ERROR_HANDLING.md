@@ -41,7 +41,7 @@ SQLite EVENT_LOG
 | `UART_WRITE_FAILED` | STM32/LoRa alert 명령 송신 실패 | 호출자에 false 반환 및 기록 |
 | `UART_BUFFER_OVERFLOW` | 개행 전 입력이 4096 bytes 초과 | buffer 폐기 |
 | `UART_RECOVERED` | 실패 이후 UART 재연결 | 복구 및 재시도 횟수 기록 |
-| `LORA_FRAME_REJECTED` | version, length 또는 CRC 검증 실패 | 프레임 폐기 후 SOF 재동기화 |
+| `LORA_FRAME_REJECTED` | version, length 또는 CRC 검증 실패, 수신이 끊겨 완성되지 못한 frame | 프레임 폐기 후 SOF 재동기화 |
 
 ## EVENT_LOG 저장 형식
 

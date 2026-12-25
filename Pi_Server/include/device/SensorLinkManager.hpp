@@ -12,6 +12,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace device {
 
@@ -57,6 +58,9 @@ private:
     void run();
     void consumeUartLines(const std::uint8_t* data, std::size_t size);
     void consumeLoRaFrames(const std::uint8_t* data, std::size_t size);
+    void flushIncompleteLoRaFrame();
+    void dispatchLoRaFrames(const std::vector<LoRaFrame>& frames,
+                            std::uint64_t rejected);
     bool waitReconnect();
     void report(event::SystemEventCode code,
                 event::SystemEventSeverity severity,
