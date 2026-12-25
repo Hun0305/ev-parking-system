@@ -91,6 +91,8 @@ int main(int argc, char* argv[]) {
     try {
         require(argc >= 2, "parking slot fixture path is required");
         auto configs = parking::ParkingSlotConfigLoader::loadFromFile(argv[1]);
+        // 공용 fixture는 EV 4면만 담고 있으므로 이 테스트가 쓰는 일반 면을 더한다.
+        configs.push_back({"P01", true, "normal", "HALL05", {}});
 
         // 같은 슬롯의 같은 상태 재전송만 병합한다. OCCUPIED→VACANT처럼 의미가
         // 다른 전이는 순서를 보존해야 DB 세션 종료가 유실되지 않는다.

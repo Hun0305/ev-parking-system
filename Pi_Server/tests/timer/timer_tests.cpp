@@ -257,7 +257,8 @@ void testNormalSlotSkipsEvViolationAndTimerPolicy() {
         require(slots.pendingTimerCount() == 0,
                 "normal-slot recognition scheduled an EV overstay timer");
         const auto camera_record = database.findLogById(camera_session);
-        require(camera_record && camera_record->status == "ACTIVE" &&
+        // LogRecord는 DB의 ACTIVE를 PARKED로 바꿔서 돌려준다.
+        require(camera_record && camera_record->status == "PARKED" &&
                     !camera_record->violation_at.has_value(),
                 "normal-slot NON_EV recognition became a violation");
         require(std::find(published.begin(), published.end(),

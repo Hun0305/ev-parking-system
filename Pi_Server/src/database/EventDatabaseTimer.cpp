@@ -375,6 +375,15 @@ void EventDatabase::initialize(const std::filesystem::path& schema_file,
                     "VEHICLE binary migration violated a foreign key");
             }
         }
+        // CREATE TABLE IF NOT EXISTS는 기존 VEHICLE에 컬럼을 추가하지 않는다. seed와
+        // 번호판 조회가 is_reference를 쓰므로 seed 실행 전에 추가한다. 위의 PHEV
+        // 변환이 새로 만든 테이블도 여기서 함께 처리된다.
+        if (tableHasColumn(db_, "VEHICLE", "vehicle_id") &&
+            !tableHasColumn(db_, "VEHICLE", "is_reference")) {
+            executeSqlUnlocked(
+                "ALTER TABLE VEHICLE ADD COLUMN is_reference INTEGER NOT NULL "
+                "DEFAULT 0 CHECK (is_reference IN (0, 1));");
+        }
         // Add columns referenced by current schema indexes/triggers before
         // executing CREATE ... IF NOT EXISTS against a representative older
         // database. Fresh databases skip these guards and are created by the
@@ -689,10 +698,13 @@ void EventDatabase::migrateRuntimeSchema() {
         executeSqlUnlocked(
             "CREATE INDEX IF NOT EXISTS idx_entrance_recognition_cleanup ON "
             "ENTRANCE_RECOGNITION(artifact_state,completed_at_epoch_ms);");
-        executeSqlUnlocked(
-            "CREATE UNIQUE INDEX IF NOT EXISTS idx_parking_session_entrance_event "
-            "ON PARKING_SESSION(entrance_event_id) "
-            "WHERE entrance_event_id IS NOT NULL;");
+        // 인증·화재 기능만 쓰는 DB에는 PARKING_SESSION이 없을 수 있다.
+        if (tableHasColumn(db_, "PARKING_SESSION", "entrance_event_id"))
+            executeSqlUnlocked(
+                "CREATE UNIQUE INDEX IF NOT EXISTS "
+                "idx_parking_session_entrance_event "
+                "ON PARKING_SESSION(entrance_event_id) "
+                "WHERE entrance_event_id IS NOT NULL;");
         executeSqlUnlocked(
         "CREATE TABLE IF NOT EXISTS FIRE_ALARM_STATE ("
         "channel_id TEXT PRIMARY KEY,"
@@ -1306,7 +1318,8 @@ EvidenceInsertResult EventDatabase::insertHallCaptureImage(
     const snapshot::NormalizedRoi applied_roi,
     const std::uint64_t roi_revision) {
     if (session_id < 0 || original_path.empty() || captured_at.empty() ||
-        (enhancement_type != "HALL_30S" &&
+        (enhancement_type != "PARKING_ENTRY_IMAGE" &&
+         enhancement_type != "HALL_30S" &&
          enhancement_type != "HALL_60S")) {
         throw std::invalid_argument("invalid hall capture image fields");
     }
