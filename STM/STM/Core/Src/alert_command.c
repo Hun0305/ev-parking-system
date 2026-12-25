@@ -14,6 +14,11 @@
 
 #define ALERT_LINE_MAX 48
 
+/* 처리를 기다리는 명령을 최대 몇 줄 쌓아둘지. 보드 하나가 LED 2개를 맡고
+ * 촬영 한 번에 ON/OFF 두 줄이 오므로 동시에 밀리는 건 4줄 정도다. 그 두 배로
+ * 잡았다. FreeRTOS 힙을 8 x 48 = 384 B 와 큐 관리용 약간만큼 쓴다. */
+#define ALERT_QUEUE_DEPTH 8U
+
 /* Pi's OFF is not guaranteed to arrive (link drop, Pi restart mid-capture),
  * so each LED forces itself off this long after its own last ON if nothing
  * else says otherwise. Must stay comfortably above PLATE_LED_SETTLE_MS +
@@ -60,10 +65,24 @@ static const osTimerAttr_t failsafe_timer_attr_[4] = {
   {.name = "plateLed4FailsafeTimer"},
 };
 
-static osSemaphoreId_t line_ready_sem_;
-static const osSemaphoreAttr_t line_ready_sem_attr_ = {
-  .name = "alertLineReadySem"
+typedef struct {
+  char text[ALERT_LINE_MAX];
+} AlertLine_t;
+
+/* 완성된 명령 줄이 도착 순서대로 쌓이는 큐. 넣는 쪽은 USART2 ISR 과 LoRa
+ * 태스크, 꺼내는 쪽은 AlertCommand_Task 하나다.
+ *
+ * 예전에는 한 칸짜리 버퍼 + 세마포어였다. 태스크가 꺼내기 전에 다음 줄이
+ * 오면 앞의 명령이 덮여 사라졌고, 꺼내는 복사 도중에 ISR 이 새 줄을 쓰면
+ * 두 줄이 섞일 수도 있었다. 큐는 복사를 커널이 보호하므로 둘 다 없다. */
+static osMessageQueueId_t line_queue_;
+static const osMessageQueueAttr_t line_queue_attr_ = {
+  .name = "alertLineQueue"
 };
+
+/* 큐가 가득 차 버린 줄 수. 진단용이라 ISR 과 태스크가 동시에 올리다 하나쯤
+ * 덜 세는 것은 감수한다. */
+static volatile uint32_t dropped_lines_;
 
 /* ISR-only state: only AlertCommand_OnByteReceived touches these, so no
  * locking is needed even though it runs at IRQ priority. */
@@ -71,13 +90,6 @@ static uint8_t rx_byte_;
 static char line_buf_[ALERT_LINE_MAX];
 static size_t line_len_;
 static uint8_t line_overflow_;
-
-/* Written by the ISR right before releasing line_ready_sem_, read by
- * AlertCommand_Task right after acquiring it. If lines somehow arrived
- * faster than the task drains them, the task just sees the newer line and
- * the older one is silently dropped -- acceptable for a low-volume,
- * ACK-less control channel like this one. */
-static char pending_line_[ALERT_LINE_MAX];
 
 static void AlertCommand_FailsafeCallback(void *argument)
 {
@@ -101,7 +113,8 @@ static void AlertCommand_FailsafeCallback(void *argument)
 
 void AlertCommand_Init(void)
 {
-  line_ready_sem_ = osSemaphoreNew(1, 0, &line_ready_sem_attr_);
+  line_queue_ = osMessageQueueNew(ALERT_QUEUE_DEPTH, sizeof(AlertLine_t),
+                                  &line_queue_attr_);
   for (uint32_t slot = 0U; slot < SENSOR_HALL_COUNT; slot++)
   {
     failsafe_timer_[slot] = osTimerNew(AlertCommand_FailsafeCallback,
@@ -120,19 +133,16 @@ void AlertCommand_SubmitLine(const char *line, uint16_t len)
   if (line == NULL) return;
   if (len >= ALERT_LINE_MAX) len = ALERT_LINE_MAX - 1U;
 
-  /* pending_line_ 은 한 칸짜리라, 두 입력원(USART2 ISR / LoRa 태스크)이
-   * 동시에 쓰면 반쯤 섞인 줄이 나올 수 있다. 복사 구간만 짧게 막는다.
-   * 30바이트 남짓이라 인터럽트 지연은 마이크로초 단위다.
-   *
-   * !! 태스크가 소비하기 전에 다음 줄이 들어오면 앞의 것을 덮어쓴다.
-   *    명령이 드물어 실용상 문제는 없지만, 하행이 잦아지면 큐로 바꿔야 한다. */
-  uint32_t primask = __get_PRIMASK();
-  __disable_irq();
-  memcpy(pending_line_, line, len);
-  pending_line_[len] = '\0';
-  __set_PRIMASK(primask);
+  AlertLine_t item = {0};   /* 남는 자리가 0 이라 항상 '\0' 으로 끝난다 */
+  memcpy(item.text, line, len);
 
-  osSemaphoreRelease(line_ready_sem_);
+  /* ISR 에서도 불리므로 기다리지 않는다(timeout 0). 가득 차 있으면 새 줄을
+   * 버린다. 버려진 게 OFF 면 페일세이프 타이머가 대신 끄고, ON 이면 그
+   * 촬영만 조명 없이 찍힌다. */
+  if (osMessageQueuePut(line_queue_, &item, 0U, 0U) != osOK)
+  {
+    dropped_lines_++;
+  }
 }
 
 void AlertCommand_OnByteReceived(void)
@@ -222,13 +232,14 @@ void AlertCommand_Task(void)
 {
   for (;;)
   {
-    osSemaphoreAcquire(line_ready_sem_, osWaitForever);
-
-    char line[ALERT_LINE_MAX];
-    memcpy(line, pending_line_, sizeof(line));
+    AlertLine_t item;
+    if (osMessageQueueGet(line_queue_, &item, NULL, osWaitForever) != osOK)
+    {
+      continue;
+    }
 
     uint8_t is_on = 0U;
-    const int slot = ParseAlertLine(line, &is_on);
+    const int slot = ParseAlertLine(item.text, &is_on);
 
 #if ALERT_DEBUG_LOG
     /* 명령이 어디서 끊기는지 로그 없이는 알 수 없다. LED 가 안 켜질 때
@@ -236,7 +247,7 @@ void AlertCommand_Task(void)
      * 있다" 를 가르는 게 이 한 줄이다. */
     if (slot < 0)
     {
-      printf("# ALERT 거부: \"%s\"\r\n", line);
+      printf("# ALERT 거부: \"%s\"\r\n", item.text);
     }
     else
     {
@@ -246,6 +257,14 @@ void AlertCommand_Task(void)
              (slot == 2) ? "PA4" : "PB0",
              is_on ? "ON" : "OFF",
              is_on ? "핀 HIGH" : "핀 LOW");
+    }
+
+    static uint32_t reported_drops;
+    const uint32_t drops = dropped_lines_;
+    if (drops != reported_drops)
+    {
+      reported_drops = drops;
+      printf("# ALERT 큐 넘침: 누적 %lu줄 버림\r\n", (unsigned long)drops);
     }
 #endif
 

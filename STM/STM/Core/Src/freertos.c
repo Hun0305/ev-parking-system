@@ -228,8 +228,8 @@ void MX_FREERTOS_Init(void) {
   osTimerStart(flameHeartbeatTimerHandle, SENSOR_FLAME_TELEMETRY_MS);
 #endif
 
-  /* Creates the line-ready semaphore and the 4 per-LED failsafe one-shot
-   * timers. Grouped here (not a separate RTOS_SEMAPHORES entry) because
+  /* Creates the command queue and the 4 per-LED failsafe one-shot
+   * timers. Grouped here (not a separate RTOS_QUEUES entry) because
    * AlertCommand owns both and creates them together; see alert_command.c.
    * Must run before AlertCommand_StartReceive() (main.c,
    * RTOS_PERIPH_START) so a line can never arrive before these objects
@@ -884,9 +884,9 @@ void StartTaskPacketTX(void *argument)
 /* USER CODE BEGIN Header_StartTaskCommandRX */
 /**
 * @brief Function implementing the TaskCommandRX thread. Blocks on the
-* line-ready semaphore AlertCommand_OnByteReceived (main.c, ISR context)
-* releases, then parses and acts on one AlertCommand line per wake. See
-* alert_command.c/.h.
+* command queue AlertCommand_OnByteReceived (main.c, ISR context) and the
+* LoRa pump (StartDefaultTask) fill, then parses and acts on one
+* AlertCommand line per wake. See alert_command.c/.h.
 * @param argument: Not used
 * @retval None
 */
