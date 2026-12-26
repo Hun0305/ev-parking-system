@@ -6,7 +6,7 @@ ${ELF}          ${CURDIR}/build/stm1/fw.elf
 ${H1}           HALL01
 ${H2}           HALL02
 ${FLAME}        1
-${BOOT_WAIT}    0.1
+${FIRST_HEARTBEAT}    10
 ${E22}          sysbus.gpioPortC.e22
 
 *** Keywords ***
@@ -17,7 +17,7 @@ Boot Node
     Create Terminal Tester    sysbus.usart2    timeout=8    defaultPauseEmulation=true
     Wait For Line On Uart    LORA CFG OK
     Wait For Line On Uart    FreeRTOS
-    Run For    ${BOOT_WAIT}
+    Run For    0.1
 
 Run For
     [Arguments]    ${seconds}

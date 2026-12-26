@@ -114,3 +114,39 @@ Flame Is Reported Three Times
     Run For    0.8
     ${n}=    Read Value    ${E22} CountSent ":FLAME01:DETECTED:"
     Should Be Equal As Integers    ${n}    3
+
+Console Receiver Survives Printf
+    # 고친 버그: printf 의 HAL 잠금 구간에 수신 인터럽트가 걸리면 수신이 꺼졌다.
+    FOR    ${i}    IN RANGE    60
+        Console Send    ALERT:${H1}:LED:ON:${i}|ALERT:${H2}:LED:ON:${i}|ALERT:${H1}:LED:OFF:${i}
+        Run For    0.0333
+    END
+    Run For    6
+    LED Should Be    plateLed1    False
+    Console Send    ALERT:${H1}:LED:ON:777
+    Run For    0.2
+    LED Should Be    plateLed1    True
+
+Broken LoRa Length Does Not Block Next Command
+    # 고친 버그: 길이 칸이 200 으로 깨진 머리말 뒤에 온 정상 명령이 사라졌다.
+    Execute Command    ${E22} ReceiveFromAir "AA5502020000000100C8"
+    Run For    1
+    Air Send    ALERT:${H1}:LED:ON:1
+    Run For    1
+    LED Should Be    plateLed1    True
+
+LoRa Command Right After Boot
+    # 고친 버그: STM2 는 하트비트를 어긋내려고 5초 쉬는 동안 LoRa 명령도 미뤘다.
+    Air Send    ALERT:${H1}:LED:ON:1
+    Run For    0.3
+    LED Should Be    plateLed1    True
+
+First Heartbeat Is Staggered Per Board
+    # 두 보드의 하트비트가 겹치지 않도록 STM2 는 5초 늦게 시작한다.
+    ${wait}=    Evaluate    ${FIRST_HEARTBEAT} - 0.6
+    Run For    ${wait}
+    ${n}=    Read Value    ${E22} CountSent ":${H1}:VACANT:"
+    Should Be Equal As Integers    ${n}    0
+    Run For    1.2
+    ${n}=    Read Value    ${E22} CountSent ":${H1}:VACANT:"
+    Should Be Equal As Integers    ${n}    1
