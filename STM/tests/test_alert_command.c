@@ -5,7 +5,8 @@
  * 공개 함수로 명령을 넣고 LED 핀 상태로만 판정하므로 내부 구현이 바뀌어도
  * 테스트는 그대로 쓴다.
  *
- * 대역이라 선점·인터럽트 타이밍은 검증하지 못한다. 그건 실제 보드에서 본다.
+ * 대역이라 선점·인터럽트 타이밍은 검증하지 못한다. 그건 가상 보드(../sim)와
+ * 실제 보드에서 본다.
  */
 #include "alert_command.h"
 #include "board_config.h"
@@ -28,14 +29,6 @@ void HAL_GPIO_WritePin(GPIO_TypeDef *port, uint16_t pin, GPIO_PinState state)
 {
   if (state == GPIO_PIN_SET) port->level |= pin;
   else port->level &= (uint16_t)~pin;
-}
-
-HAL_StatusTypeDef HAL_UART_Receive_IT(UART_HandleTypeDef *huart, uint8_t *data,
-                                      uint16_t size)
-{
-  (void)size;
-  huart->rx = data;
-  return HAL_OK;
 }
 
 /* ---- RTOS 대역 --------------------------------------------------------- */
@@ -132,7 +125,9 @@ static void setup(void)
   stub_gpiob.level = 0;
   timer_count = 0;
   AlertCommand_Init();
+  huart2.enabled_it = 0;
   AlertCommand_StartReceive();
+  CHECK(huart2.enabled_it == UART_IT_RXNE);
 }
 
 /* USART2 로 한 바이트씩 들어오는 상황 */
@@ -140,8 +135,7 @@ static void uart_receive(const char *text)
 {
   for (; *text != '\0'; text++)
   {
-    *huart2.rx = (uint8_t)*text;
-    AlertCommand_OnByteReceived();
+    AlertCommand_OnByteReceived((uint8_t)*text);
   }
 }
 

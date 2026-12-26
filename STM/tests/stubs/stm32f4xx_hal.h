@@ -1,4 +1,4 @@
-/* PC 테스트용 HAL 대역. alert_command.c 가 쓰는 만큼만 있다. */
+/* PC 테스트용 HAL 대역. 테스트하는 파일이 쓰는 만큼만 있다. */
 #ifndef STUB_STM32F4XX_HAL_H
 #define STUB_STM32F4XX_HAL_H
 
@@ -8,7 +8,7 @@
 typedef enum { HAL_OK, HAL_ERROR, HAL_BUSY, HAL_TIMEOUT } HAL_StatusTypeDef;
 typedef enum { GPIO_PIN_RESET, GPIO_PIN_SET } GPIO_PinState;
 typedef struct { uint16_t level; } GPIO_TypeDef;
-typedef struct { uint8_t *rx; } UART_HandleTypeDef;
+typedef struct { uint32_t enabled_it; } UART_HandleTypeDef;
 
 extern GPIO_TypeDef stub_gpioa;
 extern GPIO_TypeDef stub_gpiob;
@@ -21,7 +21,9 @@ extern GPIO_TypeDef stub_gpiob;
 #define GPIO_PIN_5 ((uint16_t)0x0020)
 
 void HAL_GPIO_WritePin(GPIO_TypeDef *port, uint16_t pin, GPIO_PinState state);
-HAL_StatusTypeDef HAL_UART_Receive_IT(UART_HandleTypeDef *huart, uint8_t *data,
-                                      uint16_t size);
+uint32_t HAL_GetTick(void);
+
+#define UART_IT_RXNE 0x20u
+#define __HAL_UART_ENABLE_IT(huart, it) ((huart)->enabled_it |= (it))
 
 #endif

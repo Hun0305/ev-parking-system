@@ -23,6 +23,7 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "lora_e22.h"   /* hlora -- USART1_IRQHandler (파일 끝) */
+#include "alert_command.h"   /* USART2_IRQHandler */
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -249,14 +250,22 @@ void DMA2_Stream0_IRQHandler(void)
 }
 
 /**
-  * @brief This function handles USART2 global interrupt. Was never enabled
-  * before (see usart.c) since the link was TX-only; now needed so
-  * AlertCommand_StartReceive()'s HAL_UART_Receive_IT can complete and hand
-  * bytes to HAL_UART_RxCpltCallback (main.c).
+  * @brief USART2 수신 인터럽트. 송신은 모두 블로킹이라 여기서 다루지 않는다.
+  *
+  * HAL_UART_IRQHandler 를 거치지 않고 직접 읽는다. 이유는
+  * AlertCommand_StartReceive() 주석 참고.
   */
 void USART2_IRQHandler(void)
 {
-  HAL_UART_IRQHandler(&huart2);
+  const uint32_t status = huart2.Instance->SR;
+
+  if ((status & (USART_SR_RXNE | USART_SR_ORE)) != 0u)
+  {
+    /* SR 다음에 DR 을 읽으면 RXNE 와 오버런(ORE)이 함께 지워진다. 오버런이
+     * 나도 그 바이트만 잃고 수신은 계속된다. */
+    const uint8_t byte = (uint8_t)huart2.Instance->DR;
+    if ((status & USART_SR_RXNE) != 0u) AlertCommand_OnByteReceived(byte);
+  }
 }
 
 /* USER CODE BEGIN 1 */

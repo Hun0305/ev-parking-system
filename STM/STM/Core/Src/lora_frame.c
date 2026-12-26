@@ -236,6 +236,12 @@ uint32_t LoRaFrame_GetDroppedCount(void)
 static uint8_t  rx_asm[LORA_FRAME_MAX_LEN];
 static uint16_t rx_len = 0;
 static uint32_t lora_rx_crc_errors = 0;
+static uint32_t rx_last_tick = 0;   /* 마지막으로 바이트를 꺼낸 시각 */
+
+/* 바이트가 이만큼 끊기면 덜 온 프레임은 더 안 온다고 본다. 가장 긴 프레임
+ * 212 byte 도 115200bps 에서 약 18ms 라 충분히 길다. Pi 쪽 LoRaDriver 와 같은
+ * 기준이다. */
+#define LORA_RX_QUIET_MS 100u
 
 uint32_t LoRaFrame_GetRxCrcErrorCount(void)
 {
@@ -250,6 +256,40 @@ static void rx_discard(uint16_t n)
   rx_len = (uint16_t)(rx_len - n);
 }
 
+/* 링버퍼에서 조립 버퍼의 빈자리만큼만 옮긴다. 자리가 없을 때 앞을 밀어내면
+ * 깨진 프레임 뒤에 붙어 온 정상 프레임이 해석되기도 전에 잘린다. 남은
+ * 바이트는 링버퍼에 두고, 앞쪽을 해석해 자리가 나면 이어서 옮긴다. */
+static bool rx_fill(void)
+{
+  uint8_t b;
+  bool added = false;
+
+  while ((rx_len < sizeof(rx_asm)) && LoRa_RingPop(&b))
+  {
+    rx_asm[rx_len++] = b;
+    added = true;
+  }
+  if (added) rx_last_tick = HAL_GetTick();
+  return added;
+}
+
+/* 프레임이 덜 왔을 때 부른다. 버퍼가 바뀌어 다시 해석해야 하면 true, 더
+ * 기다려야 하면 false.
+ *
+ * 길이 칸이 깨지면 오지 않을 바이트를 기다리게 되고, 그동안 뒤에 온 정상
+ * 명령까지 묶인다. 그래서 한동안 조용하면 맨 앞의 시작 표시를 버리고 다음
+ * 프레임을 찾는다. */
+static bool rx_wait_more(void)
+{
+  if (rx_fill()) return true;
+  if ((rx_len == 0u) || ((HAL_GetTick() - rx_last_tick) < LORA_RX_QUIET_MS))
+  {
+    return false;
+  }
+  rx_discard(1);
+  return true;
+}
+
 uint16_t LoRaFrame_Poll(char *out, uint16_t out_size,
                         uint8_t *msg_type, uint32_t *seq)
 {
@@ -258,23 +298,7 @@ uint16_t LoRaFrame_Poll(char *out, uint16_t out_size,
     return 0;
   }
 
-  uint8_t b;
-
-  /* 링버퍼를 비우면서 조립 버퍼에 채운다. */
-  while (LoRa_RingPop(&b))
-  {
-    if (rx_len < sizeof(rx_asm))
-    {
-      rx_asm[rx_len++] = b;
-    }
-    else
-    {
-      /* 조립 버퍼가 꽉 찼는데 프레임이 안 나왔다 = 동기를 잃었다.
-       * 통째로 버리는 대신 앞을 밀어 다음 SOF 를 찾을 여지를 남긴다. */
-      rx_discard(1);
-      rx_asm[rx_len++] = b;
-    }
-  }
+  (void)rx_fill();
 
   for (;;)
   {
@@ -287,8 +311,11 @@ uint16_t LoRaFrame_Poll(char *out, uint16_t out_size,
     }
     if (i > 0) rx_discard(i);
 
-    if (rx_len < LORA_FRAME_HEADER_LEN) return 0;   /* 헤더가 아직 덜 왔다 */
-    if (!(rx_asm[0] == LORA_FRAME_SOF0 && rx_asm[1] == LORA_FRAME_SOF1)) return 0;
+    if (rx_len < LORA_FRAME_HEADER_LEN)             /* 헤더가 아직 덜 왔다 */
+    {
+      if (rx_wait_more()) continue;
+      return 0;
+    }
 
     /* 헤더 타당성 검사. 여기서 거르지 않으면 쓰레기에서 우연히 나온 AA 55 로
      * 엉뚱한 길이를 읽어 한참을 기다리게 된다. */
@@ -309,7 +336,11 @@ uint16_t LoRaFrame_Poll(char *out, uint16_t out_size,
     }
 
     uint16_t total = (uint16_t)(plen + LORA_FRAME_OVERHEAD);
-    if (rx_len < total) return 0;                   /* payload 가 아직 덜 왔다 */
+    if (rx_len < total)                             /* payload 가 아직 덜 왔다 */
+    {
+      if (rx_wait_more()) continue;
+      return 0;
+    }
 
     uint16_t want = (uint16_t)((rx_asm[total - 2u] << 8) | rx_asm[total - 1u]);
     uint16_t got  = LoRaFrame_Crc16(&rx_asm[2], (uint16_t)(total - 4u));

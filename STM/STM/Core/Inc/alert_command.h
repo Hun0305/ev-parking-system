@@ -24,19 +24,19 @@
  * project's other osTimerNew() calls live (freertos.c, RTOS_TIMERS). */
 void AlertCommand_Init(void);
 
-/* Arms the first HAL_UART_Receive_IT byte. Call once from main.c's
+/* Turns on the USART2 receive interrupt, which then stays on. Call once from main.c's
  * USER CODE BEGIN RTOS_PERIPH_START, after MX_USART2_UART_Init() and after
  * AlertCommand_Init() (the failsafe timers must exist before a line can
  * arrive and try to start one). */
 void AlertCommand_StartReceive(void);
 
-/* Called from HAL_UART_RxCpltCallback (main.c, ISR context) with the byte
- * that was just received. Appends it to the line buffer, re-arms the next
- * single-byte receive, and on a completed line pushes it onto the queue
+/* Called from USART2_IRQHandler (stm32f4xx_it.c) with the byte that was just
+ * received. Appends it to the line buffer, and on a completed line pushes it
+ * onto the queue
  * AlertCommand_Task() blocks on. Kept to buffer-append + queue-put (timeout 0)
  * only -- no parsing, no GPIO, no timer calls -- because osTimerStart isn't
  * guaranteed ISR-safe in this project's CMSIS-RTOS2/FreeRTOS wrapper. */
-void AlertCommand_OnByteReceived(void);
+void AlertCommand_OnByteReceived(uint8_t byte);
 
 /*
  * 완성된 명령 한 줄을 파서에 밀어 넣는다. USART2 바이트 조립을 거치지 않는
