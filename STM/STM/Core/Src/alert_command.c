@@ -86,7 +86,6 @@ static volatile uint32_t dropped_lines_;
 
 /* ISR-only state: only AlertCommand_OnByteReceived touches these, so no
  * locking is needed even though it runs at IRQ priority. */
-static uint8_t rx_byte_;
 static char line_buf_[ALERT_LINE_MAX];
 static size_t line_len_;
 static uint8_t line_overflow_;
@@ -125,7 +124,12 @@ void AlertCommand_Init(void)
 
 void AlertCommand_StartReceive(void)
 {
-  HAL_UART_Receive_IT(&huart2, &rx_byte_, 1);
+  /* HAL_UART_Receive_IT 를 쓰지 않는다. 그 함수는 한 번 받을 때마다 다시
+   * 걸어야 하는데, 태스크의 printf(HAL_UART_Transmit)가 같은 핸들의 잠금을
+   * 쥔 순간이면 HAL_BUSY 로 거절되고 그 뒤로 수신이 영영 꺼진다. 수신
+   * 인터럽트를 한 번 켜 두고 USART2_IRQHandler 가 직접 읽으면 다시 걸 일이
+   * 없다. */
+  __HAL_UART_ENABLE_IT(&huart2, UART_IT_RXNE);
 }
 
 void AlertCommand_SubmitLine(const char *line, uint16_t len)
@@ -145,12 +149,9 @@ void AlertCommand_SubmitLine(const char *line, uint16_t len)
   }
 }
 
-void AlertCommand_OnByteReceived(void)
+void AlertCommand_OnByteReceived(uint8_t byte)
 {
-  const char received = (char)rx_byte_;
-  /* Re-arm first so the next byte can't be missed while this one is still
-   * being buffered below. */
-  HAL_UART_Receive_IT(&huart2, &rx_byte_, 1);
+  const char received = (char)byte;
 
   if (received == '\n')
   {

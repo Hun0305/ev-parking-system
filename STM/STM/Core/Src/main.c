@@ -100,19 +100,11 @@ void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
   }
 }
 
-/* Fires (from ISR context) once per received USART2 byte -- the link runs
- * one-byte-at-a-time interrupt mode (see AlertCommand_StartReceive()), not
- * DMA, since AlertCommand traffic is short and infrequent. All the actual
- * buffering/parsing is delegated to alert_command.c; this callback only
- * exists because HAL_UART_RxCpltCallback has to live somewhere, same as
- * HAL_ADC_ConvCpltCallback and HAL_GPIO_EXTI_Callback above. */
+/* LoRa(USART1) 바이트가 하나 올 때마다 ISR 에서 불린다. USART2 수신은 HAL 을
+ * 거치지 않으므로 여기로 오지 않는다(USART2_IRQHandler 참고). */
 void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
 {
-  if (huart->Instance == USART2)
-  {
-    AlertCommand_OnByteReceived();
-  }
-  else if (huart->Instance == USART1)
+  if (huart->Instance == USART1)
   {
     /* LoRa 하행. 여기서는 링버퍼에 넣기만 하고, 프레임 조립과 CRC 검증은
      * StartDefaultTask 가 태스크 문맥에서 한다 -- USART2 경로가 파싱을
@@ -129,12 +121,7 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
  * 발생한다. 이 콜백이 없으면 몇 시간 안에 반드시 겪는다. */
 void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
 {
-  if (huart->Instance == USART2)
-  {
-    __HAL_UART_CLEAR_OREFLAG(huart);
-    AlertCommand_StartReceive();
-  }
-  else if (huart->Instance == USART1)
+  if (huart->Instance == USART1)
   {
     __HAL_UART_CLEAR_OREFLAG(huart);
     LoRa_StartReceiveIT();

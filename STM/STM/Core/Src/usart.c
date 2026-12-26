@@ -52,8 +52,8 @@ void MX_USART2_UART_Init(void)
   }
   /* USER CODE BEGIN USART2_Init 2 */
   /* Originally TX-only (blocking HAL_UART_Transmit), so the global IRQ was
-   * never enabled. AlertCommand_StartReceive() needs it live before it can
-   * call HAL_UART_Receive_IT; priority 5 matches the other ISRs that touch
+   * never enabled. AlertCommand_StartReceive() needs it live before it turns
+   * on the receive interrupt; priority 5 matches the other ISRs that touch
    * FreeRTOS objects in this project (see gpio.c). */
   HAL_NVIC_SetPriority(USART2_IRQn, 5, 0);
   HAL_NVIC_EnableIRQ(USART2_IRQn);
