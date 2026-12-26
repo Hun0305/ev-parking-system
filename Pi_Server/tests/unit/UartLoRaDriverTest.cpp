@@ -208,6 +208,125 @@ void waitConnected(device::SensorLinkManager& manager) {
     require(manager.connected(), "sensor link did not connect to PTY");
 }
 
+// 길이 필드의 상위 byte를 한 bit 깨뜨린다. 실제보다 256 byte 긴 frame으로 보인다.
+std::vector<std::uint8_t> withCorruptLength(std::vector<std::uint8_t> frame) {
+    frame[8] ^= 0x01U;
+    return frame;
+}
+
+void testFlushIncompleteFrame() {
+    device::UartDriver unused({"/dev/null", 115200, 10});
+    device::LoRaDriver decoder(unused);
+    require(decoder.flushIncomplete().empty() && decoder.rejectedFrames() == 0,
+            "flushing an empty decoder had an effect");
+
+    const auto broken = withCorruptLength(device::LoRaDriver::encode(
+        sensorFrame(1, "SENSOR:STM1:HALL01:OCCUPIED:1")));
+    require(decoder.consume(broken).empty(), "corrupt frame was emitted");
+    for (std::uint32_t sequence = 2; sequence <= 3; ++sequence) {
+        decoder.consume(device::LoRaDriver::encode(
+            sensorFrame(sequence, "SENSOR:STM1:HALL02:OCCUPIED:2")));
+    }
+    auto frames = decoder.flushIncomplete();
+    require(frames.size() == 2 && frames[0].sequence == 2 &&
+                frames[1].sequence == 3,
+            "frames behind a corrupt length were not recovered in order");
+    require(decoder.rejectedFrames() == 1, "one bad frame must count once");
+
+    // 뒤가 잘린 frame은 버려지고 다음 frame에 영향을 주지 않는다.
+    const auto next = device::LoRaDriver::encode(
+        sensorFrame(4, "SENSOR:STM1:HALL01:VACANT:4"));
+    decoder.consume(std::span<const std::uint8_t>(next).first(20));
+    require(decoder.flushIncomplete().empty(), "truncated frame was emitted");
+    frames = decoder.consume(next);
+    require(frames.size() == 1 && frames[0].sequence == 4,
+            "decoder did not recover after a truncated frame");
+}
+
+class LineCollector {
+public:
+    void add(const std::string& line) {
+        {
+            std::lock_guard lock(mutex_);
+            lines_.push_back(line);
+        }
+        condition_.notify_all();
+    }
+    bool waitFor(const std::string& expected,
+                 const std::chrono::milliseconds timeout) {
+        std::unique_lock lock(mutex_);
+        return condition_.wait_for(lock, timeout, [&] {
+            return std::find(lines_.begin(), lines_.end(), expected) !=
+                   lines_.end();
+        });
+    }
+
+private:
+    std::mutex mutex_;
+    std::condition_variable condition_;
+    std::vector<std::string> lines_;
+};
+
+device::SensorLinkManager::Config loraLinkConfig(const std::string& path) {
+    device::SensorLinkManager::Config config;
+    config.mode = device::SensorLinkMode::LoRaFrame;
+    config.uart = uartConfig(path);
+    config.reconnect_delay_ms = 20;
+    return config;
+}
+
+// 길이가 깨진 frame 바로 뒤의 화재 알림은 다른 frame이 더 오지 않아도
+// 전달돼야 한다. 예전에는 뒤 frame들이 깨진 길이만큼 쌓일 때까지 묶여 있었다.
+void testFireAfterCorruptLengthIsDelivered() {
+    PseudoTerminal terminal;
+    LineCollector lines;
+    device::SensorLinkManager manager(
+        loraLinkConfig(terminal.path()),
+        [&](const std::string& line, const std::string&) { lines.add(line); });
+    require(manager.start(), "sensor link start failed");
+    waitConnected(manager);
+
+    const std::string fire = "FIRE:STM1:FLAME01:DETECTED:2:43.70";
+    auto bytes = withCorruptLength(device::LoRaDriver::encode(
+        sensorFrame(1, "SENSOR:STM1:HALL01:OCCUPIED:1")));
+    const auto valid = device::LoRaDriver::encode(sensorFrame(2, fire));
+    bytes.insert(bytes.end(), valid.begin(), valid.end());
+    terminal.writeBytes(bytes);
+    require(lines.waitFor(fire, std::chrono::milliseconds(1000)),
+            "fire frame was held back by a corrupt length field");
+    manager.stop();
+}
+
+// handler가 오래 걸리는 동안 나머지 절반이 도착한 정상 frame은 버리면 안 된다.
+// 수신이 끊긴 게 아니라 읽는 쪽이 늦은 것이다.
+void testSlowHandlerDoesNotDropSplitFrame() {
+    PseudoTerminal terminal;
+    LineCollector lines;
+    const std::string first = "SENSOR:STM1:HALL01:OCCUPIED:1";
+    const std::string second = "SENSOR:STM1:HALL02:OCCUPIED:2";
+    device::SensorLinkManager manager(
+        loraLinkConfig(terminal.path()),
+        [&](const std::string& line, const std::string&) {
+            lines.add(line);
+            if (line == first)
+                std::this_thread::sleep_for(std::chrono::milliseconds(400));
+        });
+    require(manager.start(), "sensor link start failed");
+    waitConnected(manager);
+
+    auto head = device::LoRaDriver::encode(sensorFrame(1, first));
+    const auto split = device::LoRaDriver::encode(sensorFrame(2, second));
+    head.insert(head.end(), split.begin(), split.begin() + 15);
+    terminal.writeBytes(head);
+    require(lines.waitFor(first, std::chrono::milliseconds(1000)),
+            "first frame was not delivered");
+    terminal.writeBytes(std::vector<std::uint8_t>(split.begin() + 15,
+                                                  split.end()));
+    require(lines.waitFor(second, std::chrono::milliseconds(2000)),
+            "split frame was dropped while the handler was busy");
+    manager.stop();
+}
+
 bool waitForEventCode(std::mutex& mutex,
                       const std::vector<event::SystemEventCode>& codes,
                       const event::SystemEventCode expected) {
@@ -376,9 +495,12 @@ int main() {
         testUartTransport();
         testLoRaFraming();
         testProtocolV11FixtureBytes();
+        testFlushIncompleteFrame();
         testSensorLink(device::SensorLinkMode::UartLine);
         testSensorLink(device::SensorLinkMode::LoRaFrame);
         testLoRaAddressedDownlink();
+        testFireAfterCorruptLengthIsDelivered();
+        testSlowHandlerDoesNotDropSplitFrame();
         testSensorLinkErrorReporting();
         std::cout << "UART/LoRa driver tests passed\n";
         return 0;

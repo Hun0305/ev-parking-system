@@ -67,6 +67,12 @@ CRC 범위는 `Version`부터 payload 마지막 byte까지이며 초기값은 `0
 polynomial은 `0x1021`이다. CRC가 틀리거나 payload가 512 byte를 넘으면 frame을
 폐기하고 다음 `AA 55`에서 재동기화한다.
 
+길이 필드 자체가 깨져 실제보다 길게 읽히면 CRC를 검사할 만큼의 byte가 오지 않는다.
+이때 뒤따라온 정상 frame까지 묶이지 않도록, 새 byte 없이 100 ms 이상 지나면
+`SensorLinkManager`가 `LoRaDriver::flushIncomplete()`로 미완성 frame을 버리고 그 뒤에
+쌓인 정상 frame을 바로 처리한다. 시간 판정은 UART 읽기가 끝날 때 하므로 더 오는
+byte가 없으면 `SENSOR_UART_READ_TIMEOUT_MS`(기본 250 ms) 뒤에 처리된다.
+
 `LoRaDriver::consume()`은 상행에서 `0x01`/`0x02`를 모두 받는다("보낼 때는 좁게,
 받을 때는 넓게"). `encode()`/`send()`는 계속 `0x01`을 찍는다 — STM 쪽이 하행에서
 두 버전을 모두 받도록 이미 고쳐졌으므로 STM과 Pi를 같은 순간에 배포하지 않아도
