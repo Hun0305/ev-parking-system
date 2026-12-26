@@ -86,10 +86,10 @@ private:
     bool stopped_{};
 };
 
-bool waitForState(http::ParkingHttpServer& server,
-                  const http::HttpServerState expected) {
+template <typename Endpoint, typename State>
+bool waitForState(const Endpoint& endpoint, const State expected) {
     const auto deadline = std::chrono::steady_clock::now() + 2s;
-    while (server.state() != expected) {
+    while (endpoint.state() != expected) {
         if (std::chrono::steady_clock::now() >= deadline) return false;
         std::this_thread::yield();
     }
@@ -581,8 +581,10 @@ int main() {
     });
     success &= expect(waitForState(server, http::HttpServerState::Quiescing),
                       "HTTP server entered Quiescing state");
+    // stopHttp hook은 HTTP를 닫은 직후 MQTT를 닫는다. 두 동작 사이의 짧은 틈에
+    // 검사하지 않도록 기다린다. HTTP 요청은 release_apply 전까지 끝나지 않는다.
     success &= expect(
-        mqtt_endpoint.state() == mqtt::MqttEndpointState::Quiescing,
+        waitForState(mqtt_endpoint, mqtt::MqttEndpointState::Quiescing),
         "MQTT admission stayed open while HTTP drain was blocked");
     success &= expect(!stop_returned.load(std::memory_order_acquire),
                       "HTTP stop returned while an accepted handler was active");
