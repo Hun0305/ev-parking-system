@@ -41,6 +41,7 @@ STM32 (홀/불꽃 센서) → LoRa → Raspberry Pi 서버 (MQTT·Snapshot API·
 - [`cv_snapshot_api`](./cv_snapshot_api) — OpenCV 기반 Snapshot/영상 처리 API
 
 각 하위 폴더의 상세 내용은 폴더 내 README.md를 참고하세요.
+시스템 구조와 주요 코드 설명, 검증 기록은 [`docs`](./docs)에 있습니다.
 
 > 이전 버전(v1.0, v2.0)의 릴리즈 노트와 스크린샷은
 > [Releases](../../releases)에서 확인할 수 있습니다.
