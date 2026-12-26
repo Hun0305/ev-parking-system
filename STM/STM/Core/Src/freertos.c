@@ -284,11 +284,6 @@ void StartDefaultTask(void *argument)
    *
    * MX_FREERTOS_Init 에서 못 하는 이유는 그 시점에 스케줄러가 아직
    * 시작되지 않아 osDelay 가 동작하지 않기 때문이다. */
-#if SENSOR_HEARTBEAT_STAGGER_MS > 0
-  osDelay(SENSOR_HEARTBEAT_STAGGER_MS);
-#endif
-  osTimerStart(hallHeartbeatTimerHandle, SENSOR_HEARTBEAT_MS);
-
 #if SENSOR_TX_LORA
   /* LoRa 하행 펌프.
    *
@@ -304,8 +299,18 @@ void StartDefaultTask(void *argument)
    * 명령 파서는 USART2 경로와 공유한다(alert_command.c). 즉 Pi 는 LoRa 로,
    * 사람은 PuTTY 로 같은 명령을 넣을 수 있다. */
   static char lora_line[LORA_FRAME_MAX_PAYLOAD + 1];
+  bool heartbeat_started = false;
   for (;;)
   {
+    /* 여기서 osDelay 로 기다리면 그동안 LoRa 명령도 처리하지 못한다. 실제로
+     * STM2 가 부팅 뒤 5초 동안 그랬다. 그래서 시각만 확인하고 넘어간다. */
+    if (!heartbeat_started &&
+        (osKernelGetTickCount() >= SENSOR_HEARTBEAT_STAGGER_MS))
+    {
+      osTimerStart(hallHeartbeatTimerHandle, SENSOR_HEARTBEAT_MS);
+      heartbeat_started = true;
+    }
+
     uint8_t  type = 0;
     uint32_t seq = 0;
     uint16_t n = LoRaFrame_Poll(lora_line, sizeof(lora_line), &type, &seq);
@@ -335,6 +340,8 @@ void StartDefaultTask(void *argument)
     AlertCommand_SubmitLine(lora_line, n);
   }
 #else
+  osDelay(SENSOR_HEARTBEAT_STAGGER_MS);
+  osTimerStart(hallHeartbeatTimerHandle, SENSOR_HEARTBEAT_MS);
   /* Infinite loop */
   for(;;)
   {
