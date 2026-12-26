@@ -1,0 +1,10 @@
+:name: EV 주차 센서 노드 (NUCLEO-F401RE)
+using sysbus
+$elf?=$ORIGIN/build/stm1/fw.elf
+include $ORIGIN/models/TimedUsart.cs
+include $ORIGIN/models/E22Module.cs
+include $ORIGIN/models/FlameAdc.cs
+include $ORIGIN/models/CircularDma.cs
+mach create "node"
+machine LoadPlatformDescription $ORIGIN/nucleo_f401re.repl
+sysbus LoadELF $elf

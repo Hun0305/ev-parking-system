@@ -1,0 +1,114 @@
+// NUCLEO-F401RE + 센서 노드 배선. 펌웨어가 쓰는 부품만 둔다.
+flash: Memory.MappedMemory @ sysbus 0x08000000
+    size: 0x80000
+
+sram: Memory.MappedMemory @ sysbus 0x20000000
+    size: 0x18000
+
+nvic: IRQControllers.NVIC @ sysbus 0xE000E000
+    priorityMask: 0xF0
+    systickFrequency: 84000000
+    IRQ -> cpu@0
+
+cpu: CPU.CortexM @ sysbus
+    cpuType: "cortex-m4f"
+    nvic: nvic
+    PerformanceInMips: 84
+
+rcc: Miscellaneous.STM32F4_RCC @ sysbus 0x40023800
+    rtcPeripheral: rtc
+
+rtc: Timers.STM32F4_RTC @ sysbus 0x40002800
+    AlarmIRQ -> nvic@41
+
+pwr: Miscellaneous.STM32_PWR @ sysbus 0x40007000
+
+flash_controller: MTD.STM32F4_FlashController @ {
+        sysbus 0x40023C00;
+        sysbus new Bus.BusMultiRegistration { address: 0x1FFFC000; size: 0x100; region: "optionBytes" }
+    }
+    flash: flash
+
+syscfg: Memory.ArrayMemory @ sysbus 0x40013800
+    size: 0x400
+
+exti: IRQControllers.STM32F4_EXTI @ sysbus 0x40013C00
+    numberOfOutputLines: 24
+    [0-4] -> nvic@[6-10]
+    [5-9] -> exti95@[0-4]
+    [10-15] -> exti1510@[0-5]
+
+exti95: Miscellaneous.CombinedInput @ none
+    numberOfInputs: 5
+    -> nvic@23
+
+exti1510: Miscellaneous.CombinedInput @ none
+    numberOfInputs: 6
+    -> nvic@40
+
+// 홀 입력만 EXTI 에 잇는다(gpio.c 의 SYSCFG 설정과 같은 핀).
+gpioPortA: GPIOPort.STM32_GPIOPort @ sysbus <0x40020000, +0x400>
+    modeResetValue: 0xA8000000
+    numberOfAFs: 16
+    0 -> plateLed1@0
+    1 -> plateLed2@0
+    5 -> boardLed@0
+    8 -> exti@8
+
+gpioPortB: GPIOPort.STM32_GPIOPort @ sysbus <0x40020400, +0x400>
+    modeResetValue: 0x00000280
+    numberOfAFs: 16
+    6 -> e22@1
+    10 -> exti@10
+
+gpioPortC: GPIOPort.STM32_GPIOPort @ sysbus <0x40020800, +0x400>
+    numberOfAFs: 16
+    7 -> e22@0
+
+gpioPortH: GPIOPort.STM32_GPIOPort @ sysbus <0x40021C00, +0x400>
+    numberOfAFs: 16
+
+plateLed1: Miscellaneous.LED @ gpioPortA 0
+plateLed2: Miscellaneous.LED @ gpioPortA 1
+boardLed: Miscellaneous.LED @ gpioPortA 5
+
+// 홀 센서: 자석이 없으면 풀업으로 HIGH, 자석이 오면(Press) LOW.
+hall1: Miscellaneous.Button @ gpioPortA 8
+    invert: true
+    -> gpioPortA@8
+
+hall2: Miscellaneous.Button @ gpioPortB 10
+    invert: true
+    -> gpioPortB@10
+
+tim1: Timers.STM32_Timer @ sysbus 0x40010000
+    UpdateInterrupt -> nvic@25
+    frequency: 84000000
+    initialLimit: 0xFFFF
+
+tim2: Timers.STM32_Timer @ sysbus 0x40000000
+    -> nvic@28
+    frequency: 84000000
+    initialLimit: 0xFFFFFFFF
+
+dma2: DMA.CircularDma @ sysbus 0x40026400
+    [0-7] -> nvic@[56-60,68-70]
+
+adc1: Analog.FlameAdc @ sysbus 0x40012000
+    DMARequest -> dma2@0
+
+usart1: UART.TimedUsart @ sysbus 0x40011000
+    frequency: 84000000
+    IRQ -> nvic@37
+
+usart2: UART.TimedUsart @ sysbus 0x40004400
+    frequency: 42000000
+    IRQ -> nvic@38
+
+e22: Wireless.E22Module @ gpioPortC 7
+    uart: usart1
+    AUX -> gpioPortA@7
+
+// HAL 이 PLLON 같은 비트를 비트밴드 주소로 쓴다.
+bitbandPeripherals: Miscellaneous.BitBanding @ sysbus <0x42000000, +0x2000000>
+    peripheralBase: 0x40000000
