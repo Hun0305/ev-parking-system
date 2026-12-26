@@ -19,7 +19,7 @@
  * that keeps the "already on / already off is a no-op, unknown id is
  * ignored" rules in one place. */
 
-/* Creates the per-LED failsafe timers. Call once from MX_FREERTOS_Init(),
+/* Creates the command queue and the per-LED failsafe timers. Call once from MX_FREERTOS_Init(),
  * after osKernelInitialize() and before osKernelStart() -- same spot the
  * project's other osTimerNew() calls live (freertos.c, RTOS_TIMERS). */
 void AlertCommand_Init(void);
@@ -32,12 +32,10 @@ void AlertCommand_StartReceive(void);
 
 /* Called from HAL_UART_RxCpltCallback (main.c, ISR context) with the byte
  * that was just received. Appends it to the line buffer, re-arms the next
- * single-byte receive, and on a completed line releases the semaphore
- * AlertCommand_Task() blocks on. Kept to buffer-append + semaphore-release
+ * single-byte receive, and on a completed line pushes it onto the queue
+ * AlertCommand_Task() blocks on. Kept to buffer-append + queue-put (timeout 0)
  * only -- no parsing, no GPIO, no timer calls -- because osTimerStart isn't
- * guaranteed ISR-safe in this project's CMSIS-RTOS2/FreeRTOS wrapper (the
- * existing ISR callbacks in main.c only ever call osSemaphoreRelease for the
- * same reason). */
+ * guaranteed ISR-safe in this project's CMSIS-RTOS2/FreeRTOS wrapper. */
 void AlertCommand_OnByteReceived(void);
 
 /*
@@ -53,11 +51,12 @@ void AlertCommand_OnByteReceived(void);
  * LoRa 프레임은 길이 필드가 있어 CRLF 를 싣지 않으므로, 바이트 단위 조립
  * 대신 완성된 줄을 그대로 넘긴다.
  *
- * ISR 에서 불러도 안전하다(내부에서 짧게 인터럽트를 막고 복사한다).
+ * ISR 에서 불러도 안전하다(큐에 기다리지 않고 넣는다). 큐가 가득 차 있으면
+ * 그 줄은 버리고 버린 수를 센다.
  */
 void AlertCommand_SubmitLine(const char *line, uint16_t len);
 
-/* TaskCommandRX's body (freertos.c). Blocks on the line-ready semaphore,
+/* TaskCommandRX's body (freertos.c). Blocks on the command queue,
  * then parses and acts on one line per wake: GPIO writes and
  * osTimerStart/osTimerStop all happen here, in task context. Never
  * returns. */
